@@ -4,7 +4,35 @@ from config import OPENROUTER_API_KEY, OPENROUTER_MODEL
 OPENROUTER_URL = "https://openrouter.ai/v1/chat/completions"
 
 
+def _sanitize_model_name(model_name):
+    """Extract model id when a URL/path is accidentally provided."""
+    if not model_name:
+        return model_name
+
+    clean = model_name.strip().rstrip("/")
+
+    # Common misconfiguration: endpoint path is used as model value.
+    if "chat/completions" in clean:
+        return ""
+
+    if "openrouter.ai/" in clean:
+        clean = clean.split("openrouter.ai/", 1)[-1]
+
+    if clean.startswith("v1/"):
+        clean = clean.split("v1/", 1)[-1]
+
+    return clean
+
+
 def call_openrouter(messages, max_tokens=600, temperature=0.7):
+
+    model_name = _sanitize_model_name(OPENROUTER_MODEL)
+    if not model_name:
+        return (
+            "CONFIG ERROR: OPENROUTER_MODEL is invalid. "
+            "Set it to a real model id like 'openai/gpt-4o-mini' "
+            "(not a URL or '/v1/chat/completions')."
+        )
 
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
@@ -12,7 +40,7 @@ def call_openrouter(messages, max_tokens=600, temperature=0.7):
     }
 
     payload = {
-        "model": OPENROUTER_MODEL,
+        "model": model_name,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens
@@ -29,7 +57,23 @@ def call_openrouter(messages, max_tokens=600, temperature=0.7):
         if response.status_code != 200:
             return f"API ERROR: {response.status_code} - {response.text}"
 
-        data = response.json()
+        content_type = response.headers.get("Content-Type", "")
+        if "application/json" not in content_type.lower():
+            preview = response.text[:400].replace("\n", " ").strip()
+            return (
+                "API ERROR: OpenRouter returned a non-JSON response. "
+                f"Status: {response.status_code}, Content-Type: {content_type}, "
+                f"Preview: {preview}"
+            )
+
+        try:
+            data = response.json()
+        except ValueError:
+            preview = response.text[:400].replace("\n", " ").strip()
+            return (
+                "API ERROR: Failed to decode JSON response from OpenRouter. "
+                f"Status: {response.status_code}, Preview: {preview}"
+            )
 
         if "choices" not in data or len(data["choices"]) == 0:
             return "API ERROR: No choices returned"
